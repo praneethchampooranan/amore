@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Photo & Video Upload</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+
+        .container {
+            background: white;
+            border-radius: 16px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+            padding: 40px;
+            width: 100%;
+            max-width: 500px;
+        }
+
+        h1 {
+            text-align: center;
+            color: #333;
+            margin-bottom: 30px;
+            font-size: 24px;
+        }
+
+        .form-group {
+            margin-bottom: 25px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 8px;
+            color: #555;
+            font-weight: 600;
+        }
+
+        .file-input-wrapper {
+            position: relative;
+            border: 2px dashed #ddd;
+            border-radius: 8px;
+            padding: 30px;
+            text-align: center;
+            transition: border-color 0.3s, background-color 0.3s;
+            cursor: pointer;
+        }
+
+        .file-input-wrapper:hover {
+            border-color: #667eea;
+            background-color: #f8f9ff;
+        }
+
+        .file-input-wrapper.dragover {
+            border-color: #667eea;
+            background-color: #f0f3ff;
+        }
+
+        .file-input-wrapper input[type="file"] {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            opacity: 0;
+            cursor: pointer;
+        }
+
+        .file-input-wrapper .icon {
+            font-size: 40px;
+            margin-bottom: 10px;
+        }
+
+        .file-input-wrapper .text {
+            color: #888;
+            font-size: 14px;
+        }
+
+        .file-name {
+            margin-top: 10px;
+            color: #667eea;
+            font-weight: 500;
+            font-size: 14px;
+        }
+
+        .preview {
+            margin-top: 15px;
+            max-width: 100%;
+            border-radius: 8px;
+            overflow: hidden;
+        }
+
+        .preview img,
+        .preview video {
+            max-width: 100%;
+            max-height: 200px;
+            display: block;
+            margin: 0 auto;
+            border-radius: 8px;
+        }
+
+        button[type="submit"] {
+            width: 100%;
+            padding: 15px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            border: none;
+            border-radius: 8px;
+            color: white;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+
+        button[type="submit"]:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(102, 126, 234, 0.4);
+        }
+
+        button[type="submit"]:disabled {
+            opacity: 0.7;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .status {
+            margin-top: 20px;
+            padding: 15px;
+            border-radius: 8px;
+            text-align: center;
+            display: none;
+        }
+
+        .status.success {
+            background-color: #d4edda;
+            color: #155724;
+            display: block;
+        }
+
+        .status.error {
+            background-color: #f8d7da;
+            color: #721c24;
+            display: block;
+        }
+
+        .status.loading {
+            background-color: #e7f3ff;
+            color: #004085;
+            display: block;
+        }
+
+        .spinner {
+            display: inline-block;
+            width: 20px;
+            height: 20px;
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #667eea;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin-right: 10px;
+            vertical-align: middle;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Upload Photo & Video</h1>
+
+        <form id="uploadForm">
+            <div class="form-group">
+                <label for="photo">Photo</label>
+                <div class="file-input-wrapper" id="photoWrapper">
+                    <div class="icon">📷</div>
+                    <div class="text">Click or drag to upload a photo</div>
+                    <input type="file" id="photo" name="photo" accept="image/*" required>
+                    <div class="file-name" id="photoName"></div>
+                </div>
+                <div class="preview" id="photoPreview"></div>
+            </div>
+
+            <div class="form-group">
+                <label for="video">Video</label>
+                <div class="file-input-wrapper" id="videoWrapper">
+                    <div class="icon">🎬</div>
+                    <div class="text">Click or drag to upload a video</div>
+                    <input type="file" id="video" name="video" accept="video/*" required>
+                    <div class="file-name" id="videoName"></div>
+                </div>
+                <div class="preview" id="videoPreview"></div>
+            </div>
+
+            <button type="submit" id="submitBtn">Upload Files</button>
+        </form>
+
+        <div class="status" id="status"></div>
+    </div>
+
+    <script>
+        const WEBHOOK_URL = 'https://n8n.notaku.site/webhook/amore';
+
+        const photoInput = document.getElementById('photo');
+        const videoInput = document.getElementById('video');
+        const photoWrapper = document.getElementById('photoWrapper');
+        const videoWrapper = document.getElementById('videoWrapper');
+        const photoName = document.getElementById('photoName');
+        const videoName = document.getElementById('videoName');
+        const photoPreview = document.getElementById('photoPreview');
+        const videoPreview = document.getElementById('videoPreview');
+        const form = document.getElementById('uploadForm');
+        const submitBtn = document.getElementById('submitBtn');
+        const status = document.getElementById('status');
+
+        // File input change handlers
+        photoInput.addEventListener('change', function() {
+            handleFileSelect(this, photoName, photoPreview, 'image');
+        });
+
+        videoInput.addEventListener('change', function() {
+            handleFileSelect(this, videoName, videoPreview, 'video');
+        });
+
+        // Drag and drop handlers
+        [photoWrapper, videoWrapper].forEach(wrapper => {
+            wrapper.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                wrapper.classList.add('dragover');
+            });
+
+            wrapper.addEventListener('dragleave', () => {
+                wrapper.classList.remove('dragover');
+            });
+
+            wrapper.addEventListener('drop', (e) => {
+                e.preventDefault();
+                wrapper.classList.remove('dragover');
+            });
+        });
+
+        function handleFileSelect(input, nameEl, previewEl, type) {
+            const file = input.files[0];
+            if (file) {
+                nameEl.textContent = file.name;
+
+                // Show preview
+                previewEl.innerHTML = '';
+                const url = URL.createObjectURL(file);
+
+                if (type === 'image') {
+                    const img = document.createElement('img');
+                    img.src = url;
+                    previewEl.appendChild(img);
+                } else {
+                    const video = document.createElement('video');
+                    video.src = url;
+                    video.controls = true;
+                    previewEl.appendChild(video);
+                }
+            }
+        }
+
+        // Form submission
+        form.addEventListener('submit', async function(e) {
+            e.preventDefault();
+
+            const photoFile = photoInput.files[0];
+            const videoFile = videoInput.files[0];
+
+            if (!photoFile || !videoFile) {
+                showStatus('Please select both a photo and a video.', 'error');
+                return;
+            }
+
+            submitBtn.disabled = true;
+            showStatus('<span class="spinner"></span> Uploading files...', 'loading');
+
+            try {
+                const formData = new FormData();
+                formData.append('photo', photoFile);
+                formData.append('video', videoFile);
+
+                const response = await fetch(WEBHOOK_URL, {
+                    method: 'POST',
+                    body: formData
+                });
+
+                if (response.ok) {
+                    showStatus('Files uploaded successfully!', 'success');
+                    form.reset();
+                    photoName.textContent = '';
+                    videoName.textContent = '';
+                    photoPreview.innerHTML = '';
+                    videoPreview.innerHTML = '';
+                } else {
+                    throw new Error(`Server responded with status ${response.status}`);
+                }
+            } catch (error) {
+                showStatus(`Upload failed: ${error.message}`, 'error');
+            } finally {
+                submitBtn.disabled = false;
+            }
+        });
+
+        function showStatus(message, type) {
+            status.innerHTML = message;
+            status.className = 'status ' + type;
+        }
+    </script>
+</body>
+</html>
