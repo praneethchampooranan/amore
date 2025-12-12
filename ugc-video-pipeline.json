@@ -1,0 +1,1318 @@
+{
+  "name": "UGC Video Content Creator Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "UGC Video Creator",
+        "formDescription": "Upload an image and provide a description to generate a UGC-style video with intro and continuation clips.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Upload Image",
+              "fieldType": "file",
+              "requiredField": true,
+              "acceptFileTypes": ".jpg,.jpeg,.png,.webp"
+            },
+            {
+              "fieldLabel": "Image Description",
+              "fieldType": "textarea",
+              "requiredField": true,
+              "placeholder": "Describe what you want the video to be about..."
+            },
+            {
+              "fieldLabel": "Video Style",
+              "fieldType": "dropdown",
+              "requiredField": false,
+              "fieldOptions": {
+                "values": [
+                  { "option": "Professional" },
+                  { "option": "Casual" },
+                  { "option": "Energetic" },
+                  { "option": "Cinematic" }
+                ]
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "form-trigger",
+      "name": "On form submission",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.1,
+      "position": [0, 300],
+      "webhookId": "ugc-video-form"
+    },
+    {
+      "parameters": {
+        "operation": "upload",
+        "name": "={{ $json['Upload Image'].filename }}",
+        "folderId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list"
+        },
+        "binaryPropertyName": "Upload Image"
+      },
+      "id": "google-drive-upload",
+      "name": "Upload to Google Drive",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [220, 300],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "GOOGLE_DRIVE_CREDENTIAL_ID",
+          "name": "Google Drive OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4o",
+          "mode": "list"
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are an expert image analyst. Analyze the provided image and create a detailed description suitable for video generation. Focus on: subjects/people, actions, setting/environment, mood/atmosphere, colors, and any text or branding visible."
+            },
+            {
+              "role": "user",
+              "content": "Please analyze this image and provide a comprehensive description for UGC video creation.\n\nUser's context: {{ $('On form submission').item.json['Image Description'] }}\n\nImage URL: {{ $json.webContentLink }}"
+            }
+          ]
+        },
+        "options": {
+          "maxTokens": 1000,
+          "temperature": 0.7
+        }
+      },
+      "id": "describe-image",
+      "name": "Describe Image",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.4,
+      "position": [440, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "OPENAI_CREDENTIAL_ID",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4o",
+          "mode": "list"
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a creative prompt engineer specializing in AI image generation. Based on the provided description, create an optimized prompt for generating a UGC-style image using Nano Banana 2 or similar AI image generators.\n\nYour prompt should include:\n- Visual style and aesthetic\n- Lighting conditions\n- Camera angle/perspective\n- Mood and atmosphere\n- Specific details about subjects\n- Color palette suggestions\n\nKeep the prompt concise but detailed (max 200 words)."
+            },
+            {
+              "role": "user",
+              "content": "Create an image generation prompt based on this description:\n\n{{ $json.message.content }}\n\nUser's original context: {{ $('On form submission').item.json['Image Description'] }}\nDesired style: {{ $('On form submission').item.json['Video Style'] || 'Professional' }}"
+            }
+          ]
+        },
+        "options": {
+          "maxTokens": 500,
+          "temperature": 0.8
+        }
+      },
+      "id": "image-prompt-generator",
+      "name": "Image Prompt Generator",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.4,
+      "position": [660, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "OPENAI_CREDENTIAL_ID",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"instances\": [\n    {\n      \"prompt\": \"{{ $json.message.content.replace(/\"/g, '\\\\\"').replace(/\\n/g, ' ') }}\"\n    }\n  ],\n  \"parameters\": {\n    \"sampleCount\": 1,\n    \"aspectRatio\": \"16:9\",\n    \"safetyFilterLevel\": \"block_some\",\n    \"personGeneration\": \"allow_adult\"\n  }\n}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "create-image",
+      "name": "Create Image (Gemini)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "GEMINI_API_CREDENTIAL_ID",
+          "name": "Gemini API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "amount": 10,
+        "unit": "seconds"
+      },
+      "id": "wait-image",
+      "name": "Wait for Image",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [1100, 300],
+      "webhookId": "wait-image-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse and structure the image generation output\nconst inputData = $input.first().json;\n\nlet imageUrl = '';\nlet imageBase64 = '';\n\n// Handle different response formats\nif (inputData.predictions && inputData.predictions[0]) {\n  const prediction = inputData.predictions[0];\n  if (prediction.bytesBase64Encoded) {\n    imageBase64 = prediction.bytesBase64Encoded;\n    // You may need to upload this to a storage service to get a URL\n  }\n  if (prediction.uri) {\n    imageUrl = prediction.uri;\n  }\n}\n\n// Get the original form data\nconst formData = $('On form submission').first().json;\nconst imageDescription = $('Describe Image').first().json.message.content;\nconst imagePrompt = $('Image Prompt Generator').first().json.message.content;\n\nreturn {\n  json: {\n    image_url: imageUrl,\n    image_base64: imageBase64,\n    description: imageDescription,\n    prompt_used: imagePrompt,\n    original_context: formData['Image Description'],\n    video_style: formData['Video Style'] || 'Professional',\n    status: 'image_ready'\n  }\n};"
+      },
+      "id": "structure-image-output",
+      "name": "Structure Image Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1320, 300]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4o",
+          "mode": "list"
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a UGC video script expert. Create an engaging INTRO video prompt (first 3-8 seconds) that will hook viewers immediately.\n\nThe intro should:\n- Grab attention in the first second\n- Establish the main subject/product\n- Create curiosity or excitement\n- Be suitable for social media (TikTok, Instagram Reels, YouTube Shorts)\n\nOutput a detailed video generation prompt describing:\n- Camera movement\n- Subject actions\n- Visual effects or transitions\n- Mood and pacing\n- Audio/music suggestions"
+            },
+            {
+              "role": "user",
+              "content": "Create an INTRO video prompt based on:\n\nImage Description: {{ $json.description }}\nOriginal Context: {{ $json.original_context }}\nDesired Style: {{ $json.video_style }}\n\nThis is the OPENING segment - make it attention-grabbing!"
+            }
+          ]
+        },
+        "options": {
+          "maxTokens": 600,
+          "temperature": 0.8
+        }
+      },
+      "id": "intro-prompt-generator",
+      "name": "INTRO - Video Prompt Generator",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.4,
+      "position": [1540, 100],
+      "credentials": {
+        "openAiApi": {
+          "id": "OPENAI_CREDENTIAL_ID",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.aimlapi.com/v2/generate/video/google/generate",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"veo-2\",\n  \"prompt\": \"{{ $json.message.content.replace(/\"/g, '\\\\\"').replace(/\\n/g, ' ') }}\",\n  \"aspectRatio\": \"16:9\",\n  \"duration\": 8,\n  \"generateAudio\": true\n}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "intro-create-video",
+      "name": "INTRO - Create Video",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1760, 100],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "AIML_API_CREDENTIAL_ID",
+          "name": "AI/ML API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "amount": 45,
+        "unit": "seconds"
+      },
+      "id": "intro-wait-initial",
+      "name": "INTRO - Wait Initial",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [1980, 100],
+      "webhookId": "intro-wait-webhook"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.aimlapi.com/v2/generate/video/google/generation_status?generation_id={{ $('INTRO - Create Video').item.json.id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "intro-get-status",
+      "name": "INTRO - Get Video Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2200, 100],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "AIML_API_CREDENTIAL_ID",
+          "name": "AI/ML API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "intro-condition",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "completed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "intro-if-complete",
+      "name": "INTRO - If Complete",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [2420, 100]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract the video URL from the completed status response\nconst statusData = $input.first().json;\n\nreturn {\n  json: {\n    video_type: 'intro',\n    video_url: statusData.video_url || statusData.output?.video_url || statusData.result?.url,\n    duration: 8,\n    status: 'completed',\n    generation_id: statusData.id || statusData.generation_id\n  }\n};"
+      },
+      "id": "intro-get-video",
+      "name": "INTRO - Get Video",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2640, 0]
+    },
+    {
+      "parameters": {
+        "amount": 15,
+        "unit": "seconds"
+      },
+      "id": "intro-wait-retry",
+      "name": "INTRO - Wait Retry",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [2640, 200],
+      "webhookId": "intro-retry-webhook"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4o",
+          "mode": "list"
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a UGC video script expert. Create a CONTINUATION video prompt (middle segment, 8 seconds) that builds on the intro.\n\nThe continuation should:\n- Maintain the established mood and style\n- Expand on the main subject/message\n- Show the product/subject in action or use\n- Build engagement and interest\n- Create smooth visual flow from the intro\n\nOutput a detailed video generation prompt describing:\n- Camera movement and angles\n- Subject actions and interactions\n- Visual continuity with intro\n- Pacing and rhythm\n- Any text overlays or effects"
+            },
+            {
+              "role": "user",
+              "content": "Create CONTINUATION 1 video prompt based on:\n\nImage Description: {{ $json.description }}\nOriginal Context: {{ $json.original_context }}\nDesired Style: {{ $json.video_style }}\n\nThis is the MIDDLE segment - build on the intro and maintain engagement!"
+            }
+          ]
+        },
+        "options": {
+          "maxTokens": 600,
+          "temperature": 0.8
+        }
+      },
+      "id": "cont1-prompt-generator",
+      "name": "CONT1 - Video Prompt Generator",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.4,
+      "position": [1540, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "OPENAI_CREDENTIAL_ID",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.aimlapi.com/v2/generate/video/google/generate",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"veo-2\",\n  \"prompt\": \"{{ $json.message.content.replace(/\"/g, '\\\\\"').replace(/\\n/g, ' ') }}\",\n  \"aspectRatio\": \"16:9\",\n  \"duration\": 8,\n  \"generateAudio\": true\n}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "cont1-create-video",
+      "name": "CONT1 - Create Video",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1760, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "AIML_API_CREDENTIAL_ID",
+          "name": "AI/ML API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "amount": 45,
+        "unit": "seconds"
+      },
+      "id": "cont1-wait-initial",
+      "name": "CONT1 - Wait Initial",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [1980, 300],
+      "webhookId": "cont1-wait-webhook"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.aimlapi.com/v2/generate/video/google/generation_status?generation_id={{ $('CONT1 - Create Video').item.json.id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "cont1-get-status",
+      "name": "CONT1 - Get Video Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2200, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "AIML_API_CREDENTIAL_ID",
+          "name": "AI/ML API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cont1-condition",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "completed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "cont1-if-complete",
+      "name": "CONT1 - If Complete",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [2420, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract the video URL from the completed status response\nconst statusData = $input.first().json;\n\nreturn {\n  json: {\n    video_type: 'continuation_1',\n    video_url: statusData.video_url || statusData.output?.video_url || statusData.result?.url,\n    duration: 8,\n    status: 'completed',\n    generation_id: statusData.id || statusData.generation_id\n  }\n};"
+      },
+      "id": "cont1-get-video",
+      "name": "CONT1 - Get Video",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2640, 200]
+    },
+    {
+      "parameters": {
+        "amount": 15,
+        "unit": "seconds"
+      },
+      "id": "cont1-wait-retry",
+      "name": "CONT1 - Wait Retry",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [2640, 400],
+      "webhookId": "cont1-retry-webhook"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4o",
+          "mode": "list"
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a UGC video script expert. Create a FINAL/OUTRO video prompt (closing segment, 8 seconds) that wraps up the content.\n\nThe outro should:\n- Bring the video to a satisfying conclusion\n- Include a call-to-action moment\n- Show final product shot or key message\n- Create memorable ending impression\n- Encourage engagement (like, follow, share vibes)\n\nOutput a detailed video generation prompt describing:\n- Camera movement for dramatic finish\n- Final subject positioning\n- Any logo/branding placement\n- Closing mood and energy\n- Text overlay suggestions for CTA"
+            },
+            {
+              "role": "user",
+              "content": "Create CONTINUATION 2 (OUTRO) video prompt based on:\n\nImage Description: {{ $json.description }}\nOriginal Context: {{ $json.original_context }}\nDesired Style: {{ $json.video_style }}\n\nThis is the CLOSING segment - wrap it up with impact and a call-to-action!"
+            }
+          ]
+        },
+        "options": {
+          "maxTokens": 600,
+          "temperature": 0.8
+        }
+      },
+      "id": "cont2-prompt-generator",
+      "name": "CONT2 - Video Prompt Generator",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.4,
+      "position": [1540, 500],
+      "credentials": {
+        "openAiApi": {
+          "id": "OPENAI_CREDENTIAL_ID",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.aimlapi.com/v2/generate/video/google/generate",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"veo-2\",\n  \"prompt\": \"{{ $json.message.content.replace(/\"/g, '\\\\\"').replace(/\\n/g, ' ') }}\",\n  \"aspectRatio\": \"16:9\",\n  \"duration\": 8,\n  \"generateAudio\": true\n}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "cont2-create-video",
+      "name": "CONT2 - Create Video",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1760, 500],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "AIML_API_CREDENTIAL_ID",
+          "name": "AI/ML API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "amount": 45,
+        "unit": "seconds"
+      },
+      "id": "cont2-wait-initial",
+      "name": "CONT2 - Wait Initial",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [1980, 500],
+      "webhookId": "cont2-wait-webhook"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.aimlapi.com/v2/generate/video/google/generation_status?generation_id={{ $('CONT2 - Create Video').item.json.id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "cont2-get-status",
+      "name": "CONT2 - Get Video Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2200, 500],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "AIML_API_CREDENTIAL_ID",
+          "name": "AI/ML API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cont2-condition",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "completed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "cont2-if-complete",
+      "name": "CONT2 - If Complete",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [2420, 500]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract the video URL from the completed status response\nconst statusData = $input.first().json;\n\nreturn {\n  json: {\n    video_type: 'continuation_2',\n    video_url: statusData.video_url || statusData.output?.video_url || statusData.result?.url,\n    duration: 8,\n    status: 'completed',\n    generation_id: statusData.id || statusData.generation_id\n  }\n};"
+      },
+      "id": "cont2-get-video",
+      "name": "CONT2 - Get Video",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2640, 400]
+    },
+    {
+      "parameters": {
+        "amount": 15,
+        "unit": "seconds"
+      },
+      "id": "cont2-wait-retry",
+      "name": "CONT2 - Wait Retry",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [2640, 600],
+      "webhookId": "cont2-retry-webhook"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineAll",
+        "options": {}
+      },
+      "id": "merge-videos",
+      "name": "Merge All Videos",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [2860, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Collect all video URLs and prepare for combination\nconst items = $input.all();\n\nlet introVideo = '';\nlet cont1Video = '';\nlet cont2Video = '';\n\nfor (const item of items) {\n  const data = item.json;\n  if (data.video_type === 'intro') {\n    introVideo = data.video_url;\n  } else if (data.video_type === 'continuation_1') {\n    cont1Video = data.video_url;\n  } else if (data.video_type === 'continuation_2') {\n    cont2Video = data.video_url;\n  }\n}\n\nreturn {\n  json: {\n    intro_video: introVideo,\n    continuation1_video: cont1Video,\n    continuation2_video: cont2Video,\n    videos: [introVideo, cont1Video, cont2Video],\n    total_duration: 24,\n    status: 'ready_to_combine'\n  }\n};"
+      },
+      "id": "prepare-combination",
+      "name": "Prepare for Combination",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [3080, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.aimlapi.com/v2/generate/video/combine",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"videos\": {{ JSON.stringify($json.videos) }},\n  \"output_format\": \"mp4\",\n  \"resolution\": \"1080p\",\n  \"transitions\": {\n    \"type\": \"crossfade\",\n    \"duration\": 0.5\n  }\n}",
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "id": "combine-clips",
+      "name": "Combine Clips",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [3300, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "AIML_API_CREDENTIAL_ID",
+          "name": "AI/ML API Key"
+        }
+      },
+      "notes": "Alternative: Use FFMPEG via Execute Command node for local processing"
+    },
+    {
+      "parameters": {
+        "amount": 60,
+        "unit": "seconds"
+      },
+      "id": "wait-combination",
+      "name": "Wait for Combination",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [3520, 300],
+      "webhookId": "combination-wait-webhook"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.aimlapi.com/v2/generate/video/status?id={{ $('Combine Clips').item.json.id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "get-combination-status",
+      "name": "Get Combination Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [3740, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "AIML_API_CREDENTIAL_ID",
+          "name": "AI/ML API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "combination-condition",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "completed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-combination-complete",
+      "name": "If Combination Complete",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [3960, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Final output - get the combined video URL\nconst statusData = $input.first().json;\nconst formData = $('On form submission').first().json;\n\nreturn {\n  json: {\n    final_video_url: statusData.video_url || statusData.output?.video_url || statusData.result?.url,\n    total_duration: 24,\n    status: 'completed',\n    original_description: formData['Image Description'],\n    video_style: formData['Video Style'] || 'Professional',\n    created_at: new Date().toISOString(),\n    segments: {\n      intro: 8,\n      continuation_1: 8,\n      continuation_2: 8\n    }\n  }\n};"
+      },
+      "id": "get-final-video",
+      "name": "Get Final Video",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [4180, 200]
+    },
+    {
+      "parameters": {
+        "amount": 20,
+        "unit": "seconds"
+      },
+      "id": "wait-retry-combination",
+      "name": "Wait Retry Combination",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [4180, 400],
+      "webhookId": "combination-retry-webhook"
+    },
+    {
+      "parameters": {
+        "operation": "upload",
+        "name": "=UGC_Final_{{ $now.format('yyyy-MM-dd_HH-mm') }}.mp4",
+        "folderId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list"
+        },
+        "binaryPropertyName": "data",
+        "options": {}
+      },
+      "id": "upload-final-video",
+      "name": "Upload Final Video to Drive",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [4400, 200],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "GOOGLE_DRIVE_CREDENTIAL_ID",
+          "name": "Google Drive OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"success\": true,\n  \"message\": \"Your UGC video has been created successfully!\",\n  \"video_url\": \"{{ $json.webViewLink }}\",\n  \"download_url\": \"{{ $json.webContentLink }}\",\n  \"duration\": \"24 seconds\",\n  \"created_at\": \"{{ $now.format('yyyy-MM-dd HH:mm:ss') }}\"\n}",
+        "options": {}
+      },
+      "id": "respond-to-webhook",
+      "name": "Respond with Final Video",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [4620, 200]
+    }
+  ],
+  "connections": {
+    "On form submission": {
+      "main": [
+        [
+          {
+            "node": "Upload to Google Drive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload to Google Drive": {
+      "main": [
+        [
+          {
+            "node": "Describe Image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Describe Image": {
+      "main": [
+        [
+          {
+            "node": "Image Prompt Generator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Image Prompt Generator": {
+      "main": [
+        [
+          {
+            "node": "Create Image (Gemini)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Image (Gemini)": {
+      "main": [
+        [
+          {
+            "node": "Wait for Image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for Image": {
+      "main": [
+        [
+          {
+            "node": "Structure Image Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structure Image Output": {
+      "main": [
+        [
+          {
+            "node": "INTRO - Video Prompt Generator",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "CONT1 - Video Prompt Generator",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "CONT2 - Video Prompt Generator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "INTRO - Video Prompt Generator": {
+      "main": [
+        [
+          {
+            "node": "INTRO - Create Video",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "INTRO - Create Video": {
+      "main": [
+        [
+          {
+            "node": "INTRO - Wait Initial",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "INTRO - Wait Initial": {
+      "main": [
+        [
+          {
+            "node": "INTRO - Get Video Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "INTRO - Get Video Status": {
+      "main": [
+        [
+          {
+            "node": "INTRO - If Complete",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "INTRO - If Complete": {
+      "main": [
+        [
+          {
+            "node": "INTRO - Get Video",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "INTRO - Wait Retry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "INTRO - Get Video": {
+      "main": [
+        [
+          {
+            "node": "Merge All Videos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "INTRO - Wait Retry": {
+      "main": [
+        [
+          {
+            "node": "INTRO - Get Video Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CONT1 - Video Prompt Generator": {
+      "main": [
+        [
+          {
+            "node": "CONT1 - Create Video",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CONT1 - Create Video": {
+      "main": [
+        [
+          {
+            "node": "CONT1 - Wait Initial",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CONT1 - Wait Initial": {
+      "main": [
+        [
+          {
+            "node": "CONT1 - Get Video Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CONT1 - Get Video Status": {
+      "main": [
+        [
+          {
+            "node": "CONT1 - If Complete",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CONT1 - If Complete": {
+      "main": [
+        [
+          {
+            "node": "CONT1 - Get Video",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "CONT1 - Wait Retry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CONT1 - Get Video": {
+      "main": [
+        [
+          {
+            "node": "Merge All Videos",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "CONT1 - Wait Retry": {
+      "main": [
+        [
+          {
+            "node": "CONT1 - Get Video Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CONT2 - Video Prompt Generator": {
+      "main": [
+        [
+          {
+            "node": "CONT2 - Create Video",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CONT2 - Create Video": {
+      "main": [
+        [
+          {
+            "node": "CONT2 - Wait Initial",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CONT2 - Wait Initial": {
+      "main": [
+        [
+          {
+            "node": "CONT2 - Get Video Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CONT2 - Get Video Status": {
+      "main": [
+        [
+          {
+            "node": "CONT2 - If Complete",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CONT2 - If Complete": {
+      "main": [
+        [
+          {
+            "node": "CONT2 - Get Video",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "CONT2 - Wait Retry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CONT2 - Get Video": {
+      "main": [
+        [
+          {
+            "node": "Merge All Videos",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "CONT2 - Wait Retry": {
+      "main": [
+        [
+          {
+            "node": "CONT2 - Get Video Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge All Videos": {
+      "main": [
+        [
+          {
+            "node": "Prepare for Combination",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare for Combination": {
+      "main": [
+        [
+          {
+            "node": "Combine Clips",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combine Clips": {
+      "main": [
+        [
+          {
+            "node": "Wait for Combination",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for Combination": {
+      "main": [
+        [
+          {
+            "node": "Get Combination Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Combination Status": {
+      "main": [
+        [
+          {
+            "node": "If Combination Complete",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Combination Complete": {
+      "main": [
+        [
+          {
+            "node": "Get Final Video",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait Retry Combination",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Final Video": {
+      "main": [
+        [
+          {
+            "node": "Upload Final Video to Drive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait Retry Combination": {
+      "main": [
+        [
+          {
+            "node": "Get Combination Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload Final Video to Drive": {
+      "main": [
+        [
+          {
+            "node": "Respond with Final Video",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": ""
+  },
+  "versionId": "1.0.0",
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": ""
+  },
+  "tags": [
+    {
+      "name": "UGC",
+      "createdAt": "2024-01-01T00:00:00.000Z",
+      "updatedAt": "2024-01-01T00:00:00.000Z"
+    },
+    {
+      "name": "Video Generation",
+      "createdAt": "2024-01-01T00:00:00.000Z",
+      "updatedAt": "2024-01-01T00:00:00.000Z"
+    },
+    {
+      "name": "AI",
+      "createdAt": "2024-01-01T00:00:00.000Z",
+      "updatedAt": "2024-01-01T00:00:00.000Z"
+    }
+  ],
+  "pinData": {}
+}
